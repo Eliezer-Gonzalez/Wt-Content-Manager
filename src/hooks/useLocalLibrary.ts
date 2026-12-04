@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isTauriRuntime } from '../lib/gameInstall'
 import { emptyLocalLibrary, exportLocalLibrary, linkExternalSkinPublication, mergeImportedLocalLibrary, mergeRecoveryReviewRecords, mergeScannedSkins, parseLocalLibraryExport, removeExternalSkinPublication, removeMissingSkinRecord, sameFavorite, sameSkinIdentity, unlinkExternalSkinPublication, upsertExternalSkinPublication, type InstalledSkin, type LocalLibrary } from '../lib/localLibrary'
-import { loadPersistentLocalLibrary, savePersistentLocalLibrary } from '../lib/localLibraryPersistence'
+import { loadPersistentLocalLibrary, savePersistentLocalLibrary, type LibraryBackup } from '../lib/localLibraryPersistence'
 import { scanInstalledSkins, uninstallSkin } from '../lib/skins'
 import { waitForMinimumLoadingDuration } from '../lib/minimumLoadingDuration'
 import { formatAppError } from '../lib/appError'
@@ -13,8 +13,10 @@ export function useLocalLibrary(gamePath?: string, t?: TranslateFn) {
   const libraryRef = useRef(library)
   const [ready, setReady] = useState(false)
   const [loadError, setLoadError] = useState(false)
+  const [recoveredFrom, setRecoveredFrom] = useState<LibraryBackup | null>(null)
   const [persistenceError, setPersistenceError] = useState(false)
   const [loadAttempt, setLoadAttempt] = useState(0)
+  const startupLoad = useRef<{ attempt: number; result: Promise<{ library: LocalLibrary; backup: LibraryBackup | null }> } | null>(null)
   const [scanning, setScanning] = useState(false)
   const [uninstallTarget, setUninstallTarget] = useState<InstalledSkin | null>(null)
   const [skinRecordToRemove, setSkinRecordToRemove] = useState<InstalledSkin | null>(null)
@@ -39,8 +41,14 @@ export function useLocalLibrary(gamePath?: string, t?: TranslateFn) {
     let active = true
     setReady(false)
     setLoadError(false)
-    void loadPersistentLocalLibrary().then(saved => {
+    if (startupLoad.current?.attempt !== loadAttempt) {
+      let backup: LibraryBackup | null = null
+      const result = loadPersistentLocalLibrary(recovered => { backup = recovered }).then(library => ({ library, backup }))
+      startupLoad.current = { attempt: loadAttempt, result }
+    }
+    void startupLoad.current.result.then(({ library: saved, backup }) => {
       if (!active) return
+      setRecoveredFrom(backup)
       libraryRef.current = saved
       setLibrary(saved)
       setReady(true)
@@ -226,6 +234,8 @@ export function useLocalLibrary(gamePath?: string, t?: TranslateFn) {
     library,
     ready,
     loadError,
+    recoveredFrom,
+    dismissRecoveryNotice: () => setRecoveredFrom(null),
     persistenceError,
     retryLibraryLoad,
     importLibrary,

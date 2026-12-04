@@ -80,7 +80,7 @@ export function PostInstallActions({
 
   return (
     <>
-      {downloadUrl && installing && (
+      {installing && (
         <SkinDownloadProgress
           progress={progress}
           paused={paused}

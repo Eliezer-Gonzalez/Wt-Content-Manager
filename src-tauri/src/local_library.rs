@@ -2,6 +2,8 @@ use serde_json::Value;
 use std::{fs, io::Write, path::Path};
 use tempfile::NamedTempFile;
 
+pub(crate) mod backups;
+
 const MAX_LIBRARY_BYTES: u64 = 16 * 1024 * 1024;
 
 pub fn load(path: &Path) -> Result<Option<Value>, crate::AppError> {
@@ -9,35 +11,64 @@ pub fn load(path: &Path) -> Result<Option<Value>, crate::AppError> {
     load_unlocked(path)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LibraryLoad {
+    library: Option<Value>,
+    recovered_from: Option<backups::BackupInfo>,
+}
+
+pub(crate) fn load_for_app(path: &Path) -> Result<LibraryLoad, crate::AppError> {
+    use crate::skins::{install_journal, recovery};
+
+    let _game_guard = recovery::lock_game_filesystem();
+    let _guard = install_journal::lock_local_library();
+    let (_, recovered_from) = load_with_recovery(path)?;
+    install_journal::reconcile_unlocked(path)?;
+    let (library, still_using_backup) = load_with_recovery(path)?;
+    if let (Some(value), Some(_)) = (&library, still_using_backup) {
+        save_unlocked(path, value)?;
+    }
+    Ok(LibraryLoad {
+        library,
+        recovered_from,
+    })
+}
+
 pub(crate) fn load_unlocked(path: &Path) -> Result<Option<Value>, crate::AppError> {
-    let backup = path.with_extension("json.bak");
-    if !path.exists() {
-        return read_existing(&backup).map(Some).or_else(|error| {
-            if error.code == "local_library_missing" {
-                Ok(None)
-            } else {
-                Err(error)
+    load_with_recovery(path).map(|(library, _)| library)
+}
+
+pub(crate) fn load_with_recovery(
+    path: &Path,
+) -> Result<(Option<Value>, Option<backups::BackupInfo>), crate::AppError> {
+    let primary_error = match read_existing(path) {
+        Ok(value) => return Ok((Some(value), None)),
+        Err(error) => error,
+    };
+    let mut failure = (primary_error.code != "local_library_missing").then_some(primary_error);
+    for backup in backups::paths(path)? {
+        match read_existing(&backup) {
+            Ok(value) => {
+                let info = backups::info(&backup, &value);
+                return Ok((Some(value), Some(info)));
             }
-        });
-    }
-    match read_existing(path) {
-        Ok(value) => Ok(Some(value)),
-        Err(primary_error) => read_existing(&backup).map(Some).or_else(|backup_error| {
-            if backup_error.code == "local_library_missing" {
-                Err(primary_error)
-            } else {
-                Err(backup_error)
+            Err(error) if error.code != "local_library_missing" => {
+                failure.get_or_insert(error);
             }
-        }),
+            Err(_) => {}
+        }
     }
+    failure.map_or(Ok((None, None)), Err)
 }
 
 fn read_existing(path: &Path) -> Result<Value, crate::AppError> {
-    if !path.exists() {
-        return Err(crate::AppError::new("local_library_missing"));
-    }
     let metadata = fs::metadata(path).map_err(|error| {
-        crate::AppError::with_detail("local_library_read_failed", error.to_string())
+        if error.kind() == std::io::ErrorKind::NotFound {
+            crate::AppError::new("local_library_missing")
+        } else {
+            crate::AppError::with_detail("local_library_read_failed", error.to_string())
+        }
     })?;
     if metadata.len() > MAX_LIBRARY_BYTES {
         return Err(crate::AppError::new("local_library_too_large"));
@@ -59,6 +90,33 @@ pub fn save(path: &Path, value: &Value) -> Result<(), crate::AppError> {
 }
 
 pub(crate) fn save_unlocked(path: &Path, value: &Value) -> Result<(), crate::AppError> {
+    let previous = read_existing(path);
+    if previous.as_ref().is_ok_and(|previous| previous == value) {
+        return Ok(());
+    }
+    let temp = staged_write(path, value)?;
+    let added_backup = match previous {
+        Ok(previous) => backups::retain_previous(path, &previous)?,
+        Err(error)
+            if error.code == "local_library_corrupt" || error.code == "local_library_too_large" =>
+        {
+            fs::rename(path, path.with_extension("json.corrupt")).map_err(write_error)?;
+            None
+        }
+        Err(error) if error.code == "local_library_missing" => None,
+        Err(error) => return Err(error),
+    };
+    if let Err(error) = temp.persist(path) {
+        if let Some(backup) = added_backup {
+            let _ = fs::remove_file(backup);
+        }
+        return Err(write_error(error.error));
+    }
+    backups::prune(path);
+    Ok(())
+}
+
+fn staged_write(path: &Path, value: &Value) -> Result<NamedTempFile, crate::AppError> {
     validate_library(value)?;
     let bytes = serde_json::to_vec(value).map_err(|error| {
         crate::AppError::with_detail("local_library_write_failed", error.to_string())
@@ -82,46 +140,11 @@ pub(crate) fn save_unlocked(path: &Path, value: &Value) -> Result<(), crate::App
             crate::AppError::with_detail("local_library_write_failed", error.to_string())
         })?;
 
-    let backup = path.with_extension("json.bak");
-    let had_previous = path.exists();
-    if had_previous {
-        let previous_is_valid = read_existing(path).is_ok();
-        let corrupt_path = path.with_extension("json.corrupt");
-        let previous_path = if previous_is_valid {
-            if backup.exists() {
-                fs::remove_file(&backup).map_err(|error| {
-                    crate::AppError::with_detail("local_library_write_failed", error.to_string())
-                })?;
-            }
-            backup.clone()
-        } else {
-            corrupt_path
-        };
-        if previous_path.exists() {
-            fs::remove_file(&previous_path).map_err(|error| {
-                crate::AppError::with_detail("local_library_write_failed", error.to_string())
-            })?;
-        }
-        fs::rename(path, &previous_path).map_err(|error| {
-            crate::AppError::with_detail("local_library_write_failed", error.to_string())
-        })?;
-    }
+    Ok(temp)
+}
 
-    if let Err(error) = temp.persist(path) {
-        if had_previous {
-            let recovery_path = if backup.exists() {
-                backup
-            } else {
-                path.with_extension("json.corrupt")
-            };
-            let _ = fs::rename(&recovery_path, path);
-        }
-        return Err(crate::AppError::with_detail(
-            "local_library_write_failed",
-            error.to_string(),
-        ));
-    }
-    Ok(())
+fn write_error(error: std::io::Error) -> crate::AppError {
+    crate::AppError::with_detail("local_library_write_failed", error.to_string())
 }
 
 fn validate_library(value: &Value) -> Result<(), crate::AppError> {
@@ -184,22 +207,31 @@ fn valid_fingerprint(value: &Value) -> bool {
 
 pub fn clear(path: &Path) -> Result<(), crate::AppError> {
     let _guard = crate::skins::install_journal::lock_local_library();
-    for target in [
-        path.to_path_buf(),
-        path.with_extension("json.bak"),
-        path.with_extension("json.corrupt"),
-    ] {
+    for target in [path.to_path_buf(), path.with_extension("json.corrupt")]
+        .into_iter()
+        .chain(backups::paths(path)?)
+    {
         match fs::remove_file(target) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(crate::AppError::with_detail("local_library_clear_failed", error.to_string())),
+            Err(error) => {
+                return Err(crate::AppError::with_detail(
+                    "local_library_clear_failed",
+                    error.to_string(),
+                ))
+            }
         }
     }
     for journal_dir in ["skin-install-journal", "skin-external-link-journal"] {
         match fs::remove_dir_all(path.with_file_name(journal_dir)) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(crate::AppError::with_detail("local_library_clear_failed", error.to_string())),
+            Err(error) => {
+                return Err(crate::AppError::with_detail(
+                    "local_library_clear_failed",
+                    error.to_string(),
+                ))
+            }
         }
     }
     Ok(())
@@ -220,7 +252,10 @@ mod tests {
         save(&path, &second).unwrap();
 
         assert_eq!(load(&path).unwrap(), Some(second));
-        assert_eq!(load(&path.with_extension("json.bak")).unwrap(), Some(first));
+        assert_eq!(
+            read_existing(&backups::paths(&path).unwrap()[0]).unwrap(),
+            first
+        );
     }
 
     #[test]

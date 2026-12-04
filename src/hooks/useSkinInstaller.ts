@@ -128,6 +128,7 @@ export function useSkinInstaller({ gamePath, selectionKey, t, onInstalled, onRec
     taskIdRef.current = taskId
     setDownloadId(taskId)
     setActiveLangGroup(item.langGroup)
+    setResultLangGroup(null)
     cancelRequestedRef.current = false
     setInstalling(true)
     setProgress({ phase: 'preparing', downloadedBytes: 0, totalBytes: null, paused: false })

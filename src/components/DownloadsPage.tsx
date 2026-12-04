@@ -40,6 +40,10 @@ type CamouflageDownloads = {
   repairRunning: boolean
   repairProgress: SkinRepairProgress | null
   onRepair: () => void
+  onOpenBackups?: () => void
+  backupsDisabled?: boolean
+  onRedownload?: ComponentProps<typeof InstalledSkinCard>['onRedownload']
+  redownloadError?: { langGroup: number; message: string }
   onCancelRepair: () => void
 }
 
@@ -179,6 +183,9 @@ export function DownloadsPage({ category, onCategoryChange, camouflages, sounds,
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs text-[#9fa89b]">{t('downloadsFilteredCount', { count: visibleSkins.length })}</span>
+                {camouflages.onOpenBackups && <Button variant="secondary" size="sm" className="min-h-10" onClick={camouflages.onOpenBackups} disabled={camouflages.backupsDisabled}>
+                  {t('libraryBackupTitle')}
+                </Button>}
                 {camouflages.gamePath && (
                   <>
                     <Button variant="secondary" size="sm" className="min-h-10" onClick={camouflages.onRepair} disabled={camouflages.scanning || camouflages.repairRunning}>
@@ -214,7 +221,7 @@ export function DownloadsPage({ category, onCategoryChange, camouflages, sounds,
                 resetKey={`downloads-camouflages-${camouflages.query}-${camouflages.origin}-${camouflages.sort}`}
                 getKey={entry => entry.path}
                 gridClassName="grid grid-cols-2 gap-3 min-[1100px]:grid-cols-3 min-[1600px]:grid-cols-4 min-[2300px]:grid-cols-5 max-[720px]:grid-cols-1"
-                renderItem={entry => <InstalledSkinCard entry={entry} showPreview onOpen={camouflages.onOpenPost} onUninstall={camouflages.onUninstall} onRemoveFromLibrary={camouflages.onRemoveFromLibrary} onUnlinkPublication={camouflages.onUnlinkPublication} isSaved={camouflages.isSaved(entry)} onToggleSaved={camouflages.onToggleSaved} />}
+                renderItem={entry => <InstalledSkinCard entry={entry} showPreview onOpen={camouflages.onOpenPost} onRedownload={camouflages.onRedownload} redownloadError={camouflages.redownloadError} onUninstall={camouflages.onUninstall} onRemoveFromLibrary={camouflages.onRemoveFromLibrary} onUnlinkPublication={camouflages.onUnlinkPublication} isSaved={camouflages.isSaved(entry)} onToggleSaved={camouflages.onToggleSaved} />}
               />
             )}
           </>

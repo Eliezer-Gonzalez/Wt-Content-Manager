@@ -75,6 +75,8 @@ pub fn run() {
             commands::read_recent_diagnostics,
             commands::open_diagnostics_folder,
             commands::load_local_library,
+            commands::list_local_library_backups,
+            commands::restore_local_library_backup,
             commands::save_local_library,
             commands::clear_local_library,
             repair_commands::repair_skin_links,

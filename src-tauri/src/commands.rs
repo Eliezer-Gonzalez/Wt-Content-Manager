@@ -13,14 +13,27 @@ fn local_library_path(app: &AppHandle) -> Result<PathBuf, AppError> {
 }
 
 #[tauri::command]
-pub async fn load_local_library(app: AppHandle) -> Result<Option<Value>, AppError> {
+pub(crate) async fn load_local_library(app: AppHandle) -> Result<crate::local_library::LibraryLoad, AppError> {
     let path = local_library_path(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::skins::install_journal::reconcile(&path)?;
-        crate::local_library::load(&path)
-    })
+    tauri::async_runtime::spawn_blocking(move || crate::local_library::load_for_app(&path))
         .await
         .map_err(|error| AppError::with_detail("local_library_read_failed", error.to_string()))?
+}
+
+#[tauri::command]
+pub(crate) async fn list_local_library_backups(app: AppHandle) -> Result<Vec<crate::local_library::backups::BackupInfo>, AppError> {
+    let path = local_library_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || crate::local_library::backups::list(&path))
+        .await
+        .map_err(|error| AppError::with_detail("local_library_read_failed", error.to_string()))?
+}
+
+#[tauri::command]
+pub(crate) async fn restore_local_library_backup(app: AppHandle, id: String) -> Result<Value, AppError> {
+    let path = local_library_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || crate::local_library::backups::restore(&path, &id))
+        .await
+        .map_err(|error| AppError::with_detail("local_library_write_failed", error.to_string()))?
 }
 
 #[tauri::command]

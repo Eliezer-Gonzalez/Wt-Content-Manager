@@ -11,6 +11,8 @@ type Props = {
   entry: InstalledSkin
   showPreview?: boolean
   onOpen: (item: WtLiveItem) => void
+  onRedownload?: (item: WtLiveItem) => void
+  redownloadError?: { langGroup: number; message: string }
   onUninstall: (entry: InstalledSkin) => void
   onRemoveFromLibrary?: (entry: InstalledSkin) => void
   onUnlinkPublication?: (entry: InstalledSkin) => void
@@ -18,7 +20,7 @@ type Props = {
   onToggleSaved?: (item: WtLiveItem) => void
 }
 
-export function InstalledSkinCard({ entry, showPreview = false, onOpen, onUninstall, onRemoveFromLibrary, onUnlinkPublication, isSaved = false, onToggleSaved }: Props) {
+export function InstalledSkinCard({ entry, showPreview = false, onOpen, onRedownload, redownloadError, onUninstall, onRemoveFromLibrary, onUnlinkPublication, isSaved = false, onToggleSaved }: Props) {
   const { t, locale } = useI18n()
   const installedDate = entry.installedAt ? new Date(entry.installedAt) : null
   const date = installedDate && !Number.isNaN(installedDate.getTime()) ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(installedDate) : t('unknownDate')
@@ -58,9 +60,13 @@ export function InstalledSkinCard({ entry, showPreview = false, onOpen, onUninst
       </div>
     </div>
     {entry.availability === 'missing' && (
-      <p className="mb-0 mt-3 border border-amber-800/60 bg-amber-950/25 px-2.5 py-2 text-xs text-amber-100" role="status">
-        {t('missingSkinBadge')}
-      </p>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border border-amber-800/60 bg-amber-950/25 px-2.5 py-2 text-xs text-amber-100">
+        <span role="status">{t('missingSkinBadge')}</span>
+        {publication && onRedownload && <Button variant="secondary" size="sm" onClick={() => onRedownload(publication)}>
+          <HardDriveDownload size={14} aria-hidden="true" />{t('libraryBackupRedownload')}
+        </Button>}
+        {redownloadError && publication?.langGroup === redownloadError.langGroup && <p className="m-0 basis-full" role="alert">{redownloadError.message}</p>}
+      </div>
     )}
     {entry.availability === 'needsReview' && (
       <p className="mb-0 mt-3 border border-amber-800/60 bg-amber-950/25 px-2.5 py-2 text-xs text-amber-100" role="status">

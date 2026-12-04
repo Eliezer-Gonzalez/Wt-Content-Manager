@@ -5,10 +5,13 @@ import { emptyLocalLibrary, isLocalLibraryMigrationComplete, loadLocalLibrary, m
 let pendingWrite: Promise<void> = Promise.resolve()
 let resetInProgress = false
 
-export async function loadPersistentLocalLibrary(): Promise<LocalLibrary> {
+export type LibraryBackup = { id: string; savedAt: number | null }
+
+export async function loadPersistentLocalLibrary(onRecovered?: (backup: LibraryBackup) => void): Promise<LocalLibrary> {
   if (!isTauriRuntime) return loadLocalLibrary()
 
-  const stored = await invoke<unknown | null>('load_local_library')
+  const { library: stored, recoveredFrom } = await invoke<{ library: unknown | null; recoveredFrom: LibraryBackup | null }>('load_local_library')
+  if (recoveredFrom) onRecovered?.(recoveredFrom)
   const migrationComplete = isLocalLibraryMigrationComplete()
   if (stored !== null) {
     let library = parseLocalLibrary(stored)
@@ -29,6 +32,19 @@ export async function loadPersistentLocalLibrary(): Promise<LocalLibrary> {
   markLocalLibraryMigrationComplete()
   try { removeLegacyLocalLibrary() } catch { /* The marker prevents stale browser data from being merged again. */ }
   return library
+}
+
+export function listLibraryBackups(): Promise<LibraryBackup[]> {
+  return invoke<LibraryBackup[]>('list_local_library_backups')
+}
+
+export function restoreLibraryBackup(id: string): Promise<LocalLibrary> {
+  if (resetInProgress) return Promise.reject(new Error('Local library reset is in progress.'))
+  const restore = pendingWrite.catch(() => undefined)
+    .then(() => invoke<unknown>('restore_local_library_backup', { id }))
+    .then(parseLocalLibrary)
+  pendingWrite = restore.then(() => undefined)
+  return restore
 }
 
 export function savePersistentLocalLibrary(library: LocalLibrary): Promise<void> {

@@ -15,6 +15,7 @@ import { WindowTitleBar } from './components/WindowTitleBar'
 import { BackToTopButton } from './components/BackToTopButton'
 import { DownloadCompletionNotifications } from './components/DownloadCompletionNotifications'
 import { LocalLibraryStartupGate } from './components/LocalLibraryStartupGate'
+import { LibraryBackupDialog, LibraryRecoveryNotice } from './components/LibraryBackupDialog'
 import { useGameInstallation } from './hooks/useGameInstallation'
 import { useLocalLibrary } from './hooks/useLocalLibrary'
 import { useSkinLinkRepair } from './hooks/useSkinLinkRepair'
@@ -44,6 +45,7 @@ export default function App() {
   const notificationSettings = useCompletionNotificationSettings()
   const library = useLocalLibrary(gameSetup.gameInstall?.path, t)
   const skinRepair = useSkinLinkRepair(gameSetup.gameInstall?.path, library.library, library.replaceLibrary)
+  const [backupDialogOpen, setBackupDialogOpen] = useState(false)
   const [active, setActive] = useState<AppSection>('camouflages')
   const [downloadsCategory, setDownloadsCategory] = useState<'camouflages' | 'sounds'>('camouflages')
   const [favoritesCategory, setFavoritesCategory] = useState<FavoriteCategory>('camouflages')
@@ -148,6 +150,12 @@ export default function App() {
 
     <main ref={mainScrollRef} className="ml-[246px] flex min-h-screen flex-col max-[1100px]:ml-[210px] max-[720px]:ml-0 min-[721px]:min-h-0 min-[721px]:flex-1 min-[721px]:overflow-y-auto [overflow-anchor:none]">
       <AppHeader active={active} />
+      {library.recoveredFrom && <LibraryRecoveryNotice backup={library.recoveredFrom} onDismiss={library.dismissRecoveryNotice} />}
+      {backupDialogOpen && <LibraryBackupDialog onClose={() => setBackupDialogOpen(false)} onRestore={restored => {
+        library.replaceLibrary(restored)
+        setBackupDialogOpen(false)
+        void library.rescanSkins()
+      }} />}
       {library.persistenceError && <div className="mx-6 mt-3 border border-amber-700/70 bg-amber-950/30 px-4 py-2 text-xs text-amber-100" role="alert">{t('localLibrarySaveFailed')}</div>}
 
       <div className="flex flex-1 flex-col">
@@ -176,6 +184,15 @@ export default function App() {
             repairRunning: skinRepair.running,
             repairProgress: skinRepair.progress,
             onRepair: () => void skinRepair.start(),
+            onOpenBackups: isTauriRuntime ? () => setBackupDialogOpen(true) : undefined,
+            backupsDisabled: library.scanning || library.uninstalling || skinRepair.running || skinRepair.resolving || skinInstaller.installing,
+            onRedownload: isTauriRuntime && gameSetup.gameInstall?.path && !skinInstaller.installing ? item => {
+              openPost(item)
+              void skinInstaller.install(item)
+            } : undefined,
+            redownloadError: !skinInstaller.installing && skinInstaller.error && skinInstaller.resultLangGroup !== null
+              ? { langGroup: skinInstaller.resultLangGroup, message: skinInstaller.error }
+              : undefined,
             onCancelRepair: () => void skinRepair.cancel(),
             onUnlinkPublication: entry => library.unlinkExternalPublication(entry.path),
             isSaved: entry => {

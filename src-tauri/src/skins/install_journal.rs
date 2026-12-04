@@ -293,6 +293,10 @@ pub(crate) fn save_with_journal_unlocked(library_path: &Path, incoming: &Value) 
 pub(crate) fn reconcile(library_path: &Path) -> Result<(), AppError> {
     let _game_guard = super::recovery::lock_game_filesystem();
     let _guard = lock_local_library();
+    reconcile_unlocked(library_path)
+}
+
+pub(crate) fn reconcile_unlocked(library_path: &Path) -> Result<(), AppError> {
     let directory = journal_dir(library_path);
     let entries = list_files(&directory)?;
     for path in entries {
